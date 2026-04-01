@@ -245,6 +245,34 @@ function App() {
     if (connected() && ws) ws.send(JSON.stringify(cmd));
   }
 
+  // --- Cursor mode: detect split layout and swap panes instead of switching ---
+
+  function getSiblingPaneId(): string | null {
+    if (muxCtx.type !== "tmux") return null;
+    const myWindowId = muxCtx.sdk.display("#{window_id}", { target: muxCtx.paneId });
+    if (!myWindowId) return null;
+    const result = Bun.spawnSync(
+      ["tmux", "list-panes", "-t", myWindowId, "-F", "#{pane_id}"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const panes = result.stdout.toString().trim().split("\n").filter(Boolean);
+    return panes.find((id) => id.trim() !== muxCtx.paneId)?.trim() ?? null;
+  }
+
+  function isInSplitLayout(): boolean {
+    return getSiblingPaneId() !== null;
+  }
+
+  function swapRightPane(targetSession: string): boolean {
+    const rightPaneId = getSiblingPaneId();
+    if (!rightPaneId) return false;
+    const result = Bun.spawnSync(
+      ["tmux", "swap-pane", "-s", `${targetSession}:0.0`, "-t", rightPaneId],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    return result.exitCode === 0;
+  }
+
   function switchToSession(name: string) {
     // Optimistic local update — makes rapid Tab repeat instant by removing
     // the server/hook round-trip from the next-Tab decision.
@@ -253,6 +281,16 @@ function App() {
     setFocusedSession(name);
     setPanelFocus("sessions");
     setFocusedAgentIdx(0);
+
+    // Cursor mode: if we're in a split layout, swap pane instead of
+    // switching the tmux client (which would leave the sidebar behind).
+    const mySessionName = getLocalSessionName();
+    if (isInSplitLayout() && name !== mySessionName) {
+      if (swapRightPane(name)) {
+        send({ type: "focus-session", name });
+        return;
+      }
+    }
     send({ type: "switch-session", name });
   }
 
@@ -453,12 +491,33 @@ function App() {
 
   function createAgentSession(agentType: string) {
     if (muxCtx.type !== "tmux") return;
-    const scriptPath = new URL("../scripts/agent-picker.sh", import.meta.url).pathname;
-    const workDir = focusedData()?.dir ?? process.env.HOME ?? "~";
-    Bun.spawn(["bash", scriptPath, agentType, workDir], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
+
+    const cmd = agentType === "copilot-cli" ? "gh copilot" : "claude";
+    const workDir = focusedData()?.dir ?? process.env.HOME ?? "/tmp";
+    const sessionName = `${agentType}-${Date.now() % 100000}`;
+
+    // 1. Create a new tmux session in the background (detached)
+    Bun.spawnSync(
+      ["tmux", "new-session", "-d", "-s", sessionName, "-c", workDir],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+
+    // 2. Send the agent CLI command
+    Bun.spawnSync(
+      ["tmux", "send-keys", "-t", sessionName, cmd, "Enter"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+
+    // 3. Cursor mode: swap the new session's pane into our right pane
+    if (isInSplitLayout()) {
+      swapRightPane(sessionName);
+      send({ type: "refresh" });
+      setFocusedSession(sessionName);
+      send({ type: "focus-session", name: sessionName });
+    } else {
+      // Fallback: switch to the new session
+      send({ type: "switch-session", name: sessionName });
+    }
   }
 
   onMount(() => {
