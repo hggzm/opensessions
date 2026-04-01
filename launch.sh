@@ -5,7 +5,13 @@
 export PATH="$HOME/.bun/bin:$PATH"
 cd ~/code/bucket/opensessions || exit 1
 
-# Kill old session only (not kill-server which nukes everything)
+# Show existing agent sessions that will be preserved
+existing=$(tmux list-sessions -F "#{session_name}" 2>/dev/null | grep -v "^os$" || true)
+if [ -n "$existing" ]; then
+  echo "Preserving existing sessions: $existing"
+fi
+
+# Kill only the os session (server+sidebar), preserve agent sessions
 tmux kill-session -t os 2>/dev/null
 
 # Create session with server in window 0

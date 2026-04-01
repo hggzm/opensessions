@@ -246,6 +246,11 @@ function App() {
   }
 
   // --- Cursor mode: detect split layout and swap panes instead of switching ---
+  // Track which session's pane is currently shown in the right slot.
+  // When switching, we must first restore the current occupant to its home
+  // session, then swap in the new one. Without this two-step swap, panes
+  // end up in the wrong session's slot after multiple switches.
+  let lastSwappedSession: string | null = null;
 
   function getSiblingPaneId(): string | null {
     if (muxCtx.type !== "tmux") return null;
@@ -263,14 +268,44 @@ function App() {
     return getSiblingPaneId() !== null;
   }
 
+  /** Check if a tmux session exists */
+  function sessionExists(name: string): boolean {
+    const result = Bun.spawnSync(
+      ["tmux", "has-session", "-t", name],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    return result.exitCode === 0;
+  }
+
+  /**
+   * Two-step swap: restore current occupant to its home, then swap in the target.
+   * This prevents pane topology corruption when switching between multiple sessions.
+   */
   function swapRightPane(targetSession: string): boolean {
+    if (targetSession === lastSwappedSession) return true; // already showing
+
     const rightPaneId = getSiblingPaneId();
     if (!rightPaneId) return false;
+
+    // Step 1: Restore current occupant to its home session
+    if (lastSwappedSession && lastSwappedSession !== targetSession && sessionExists(lastSwappedSession)) {
+      Bun.spawnSync(
+        ["tmux", "swap-pane", "-s", `${lastSwappedSession}:0.0`, "-t", rightPaneId],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+    }
+
+    // Step 2: Swap in the target session's pane
     const result = Bun.spawnSync(
       ["tmux", "swap-pane", "-s", `${targetSession}:0.0`, "-t", rightPaneId],
       { stdout: "pipe", stderr: "pipe" },
     );
-    return result.exitCode === 0;
+
+    if (result.exitCode === 0) {
+      lastSwappedSession = targetSession;
+      return true;
+    }
+    return false;
   }
 
   function switchToSession(name: string) {
@@ -508,16 +543,15 @@ function App() {
       { stdout: "pipe", stderr: "pipe" },
     );
 
-    // 3. Cursor mode: swap the new session's pane into our right pane
+    // 3. Cursor mode: use the two-step swap to bring it into the right pane
     if (isInSplitLayout()) {
       swapRightPane(sessionName);
-      send({ type: "refresh" });
-      setFocusedSession(sessionName);
-      send({ type: "focus-session", name: sessionName });
-    } else {
-      // Fallback: switch to the new session
-      send({ type: "switch-session", name: sessionName });
     }
+
+    // 4. Update sidebar state
+    send({ type: "refresh" });
+    setFocusedSession(sessionName);
+    send({ type: "focus-session", name: sessionName });
   }
 
   onMount(() => {
