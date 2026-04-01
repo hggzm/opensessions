@@ -44,6 +44,9 @@ sleep 1
 # Swap initial copilot pane into the right slot
 tmux swap-pane -s copilot-init:0.0 -t os:copilot.1
 
+# Tell the TUI which session was pre-loaded (critical for swap tracking)
+tmux set-environment -g OPENSESSIONS_LAST_SWAP "copilot-init"
+
 # Focus on right pane (copilot)
 tmux select-window -t os:copilot
 tmux select-pane -t os:copilot.1

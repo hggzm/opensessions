@@ -246,11 +246,29 @@ function App() {
   }
 
   // --- Cursor mode: detect split layout and swap panes instead of switching ---
-  // Track which session's pane is currently shown in the right slot.
-  // When switching, we must first restore the current occupant to its home
-  // session, then swap in the new one. Without this two-step swap, panes
-  // end up in the wrong session's slot after multiple switches.
+  //
+  // KEY INVARIANT: `lastSwappedSession` must always reflect which session's
+  // pane is currently displayed in the right slot. Without this, the two-step
+  // swap restores the wrong pane, causing "shuttle pane" corruption.
+  //
+  // On launch, if a session was pre-swapped into the right slot (e.g. by
+  // launch.sh), we read the OPENSESSIONS_LAST_SWAP tmux env var to
+  // initialize tracking correctly.
   let lastSwappedSession: string | null = null;
+
+  // Initialize from launch.sh pre-swap (if any)
+  if (muxCtx.type === "tmux") {
+    try {
+      const r = Bun.spawnSync(
+        ["tmux", "show-environment", "-g", "OPENSESSIONS_LAST_SWAP"],
+        { stdout: "pipe", stderr: "pipe" },
+      );
+      const line = r.stdout.toString().trim();
+      if (line && !line.startsWith("-") && line.includes("=")) {
+        lastSwappedSession = line.split("=").slice(1).join("=");
+      }
+    } catch {}
+  }
 
   function getSiblingPaneId(): string | null {
     if (muxCtx.type !== "tmux") return null;
@@ -268,7 +286,6 @@ function App() {
     return getSiblingPaneId() !== null;
   }
 
-  /** Check if a tmux session exists */
   function sessionExists(name: string): boolean {
     const result = Bun.spawnSync(
       ["tmux", "has-session", "-t", name],
@@ -277,15 +294,30 @@ function App() {
     return result.exitCode === 0;
   }
 
+  /** Get the command running in a session's first pane */
+  function getSessionPaneCommand(name: string): string {
+    const r = Bun.spawnSync(
+      ["tmux", "list-panes", "-t", `${name}:0.0`, "-F", "#{pane_current_command}"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    return r.stdout.toString().trim();
+  }
+
+  /** Respawn an agent CLI in a session whose pane is just an empty shell */
+  function respawnAgentInSession(name: string): void {
+    const cmd = name.startsWith("claude") ? "claude" : "gh copilot";
+    Bun.spawnSync(
+      ["tmux", "send-keys", "-t", `${name}:0.0`, cmd, "Enter"],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+  }
+
   /**
    * Two-step swap: restore current occupant to its home, then swap in the target.
    *
    * CRITICAL: After step 1, the pane IDs in the right slot change (swap-pane
    * moves pane IDs with their content). We must re-read getSiblingPaneId()
    * between steps to get the correct pane ID for step 2.
-   *
-   * After swapping, we call refresh-client to force tmux to redraw the pane
-   * contents, preventing garbled escape sequences from stale terminal state.
    */
   function swapRightPane(targetSession: string): boolean {
     if (targetSession === lastSwappedSession) return true; // already showing
@@ -310,7 +342,7 @@ function App() {
 
     if (result.exitCode === 0) {
       lastSwappedSession = targetSession;
-      // Force tmux to redraw — prevents garbled escape sequences from resize mismatch
+      // Force tmux to redraw — prevents garbled escape sequences
       Bun.spawnSync(["tmux", "refresh-client"], { stdout: "pipe", stderr: "pipe" });
       return true;
     }
@@ -318,23 +350,66 @@ function App() {
   }
 
   function switchToSession(name: string) {
-    // Optimistic local update — makes rapid Tab repeat instant by removing
-    // the server/hook round-trip from the next-Tab decision.
-    // The server's focus/state broadcast will reconcile if needed.
     setCurrentSession(name);
     setFocusedSession(name);
     setPanelFocus("sessions");
     setFocusedAgentIdx(0);
 
-    // Cursor mode: if we're in a split layout, swap pane instead of
-    // switching the tmux client (which would leave the sidebar behind).
     const mySessionName = getLocalSessionName();
-    if (isInSplitLayout() && name !== mySessionName) {
+
+    // Never swap our own management session
+    if (name === mySessionName) {
+      send({ type: "focus-session", name });
+      return;
+    }
+
+    // Cursor mode: swap pane if in split layout
+    if (isInSplitLayout()) {
+      if (!sessionExists(name)) {
+        // Session was killed — ignore
+        send({ type: "focus-session", name });
+        return;
+      }
+
+      // Check if the session's 0.0 pane is just an empty shell (shuttle pane).
+      // This happens when a session was pre-swapped by launch.sh and its
+      // original content is currently displayed in our right slot as
+      // lastSwappedSession. In this case, swapping would show the empty shell.
+      // If we detect it AND this session is lastSwappedSession, it's already
+      // showing — no swap needed.
+      if (name === lastSwappedSession) {
+        send({ type: "focus-session", name });
+        return;
+      }
+
       if (swapRightPane(name)) {
+        // After swap, check if what we got is an empty shell (shuttle pane).
+        // If so, respawn the agent CLI so the user sees a useful session.
+        const rightCmd = (() => {
+          const rp = getSiblingPaneId();
+          if (!rp) return "";
+          const r = Bun.spawnSync(
+            ["tmux", "display-message", "-t", rp, "-p", "#{pane_current_command}"],
+            { stdout: "pipe", stderr: "pipe" },
+          );
+          return r.stdout.toString().trim();
+        })();
+        if (rightCmd === "bash" || rightCmd === "zsh" || rightCmd === "sh") {
+          // Empty shell detected — respawn the appropriate agent
+          const rp = getSiblingPaneId();
+          if (rp) {
+            const cmd = name.startsWith("claude") ? "claude" : "gh copilot";
+            Bun.spawnSync(
+              ["tmux", "send-keys", "-t", rp, cmd, "Enter"],
+              { stdout: "pipe", stderr: "pipe" },
+            );
+          }
+        }
         send({ type: "focus-session", name });
         return;
       }
     }
+
     send({ type: "switch-session", name });
   }
 
