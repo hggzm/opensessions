@@ -279,30 +279,39 @@ function App() {
 
   /**
    * Two-step swap: restore current occupant to its home, then swap in the target.
-   * This prevents pane topology corruption when switching between multiple sessions.
+   *
+   * CRITICAL: After step 1, the pane IDs in the right slot change (swap-pane
+   * moves pane IDs with their content). We must re-read getSiblingPaneId()
+   * between steps to get the correct pane ID for step 2.
+   *
+   * After swapping, we call refresh-client to force tmux to redraw the pane
+   * contents, preventing garbled escape sequences from stale terminal state.
    */
   function swapRightPane(targetSession: string): boolean {
     if (targetSession === lastSwappedSession) return true; // already showing
 
-    const rightPaneId = getSiblingPaneId();
-    if (!rightPaneId) return false;
-
     // Step 1: Restore current occupant to its home session
     if (lastSwappedSession && lastSwappedSession !== targetSession && sessionExists(lastSwappedSession)) {
+      const rightPaneId1 = getSiblingPaneId();
+      if (!rightPaneId1) return false;
       Bun.spawnSync(
-        ["tmux", "swap-pane", "-s", `${lastSwappedSession}:0.0`, "-t", rightPaneId],
+        ["tmux", "swap-pane", "-s", `${lastSwappedSession}:0.0`, "-t", rightPaneId1],
         { stdout: "pipe", stderr: "pipe" },
       );
     }
 
-    // Step 2: Swap in the target session's pane
+    // Step 2: Re-read the sibling pane ID (it changed after step 1!) then swap in target
+    const rightPaneId2 = getSiblingPaneId();
+    if (!rightPaneId2) return false;
     const result = Bun.spawnSync(
-      ["tmux", "swap-pane", "-s", `${targetSession}:0.0`, "-t", rightPaneId],
+      ["tmux", "swap-pane", "-s", `${targetSession}:0.0`, "-t", rightPaneId2],
       { stdout: "pipe", stderr: "pipe" },
     );
 
     if (result.exitCode === 0) {
       lastSwappedSession = targetSession;
+      // Force tmux to redraw — prevents garbled escape sequences from resize mismatch
+      Bun.spawnSync(["tmux", "refresh-client"], { stdout: "pipe", stderr: "pipe" });
       return true;
     }
     return false;
