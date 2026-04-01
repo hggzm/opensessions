@@ -355,8 +355,6 @@ function App() {
     setPanelFocus("sessions");
     setFocusedAgentIdx(0);
 
-    const mySessionName = getLocalSessionName();
-
     // Never swap our own management session
     if (name === mySessionName) {
       send({ type: "focus-session", name });
@@ -425,7 +423,7 @@ function App() {
   }
 
   function moveLocalFocus(delta: -1 | 1) {
-    const list = sessions;
+    const list = visibleSessions();
     if (list.length === 0) return;
 
     const current = focusedSession();
@@ -884,7 +882,7 @@ function App() {
         break;
       }
       case "tab": {
-        const list = sessions;
+        const list = visibleSessions();
         if (list.length === 0) break;
         const cur = currentSession();
         const idx = list.findIndex((s) => s.name === cur);
@@ -932,7 +930,7 @@ function App() {
       default: {
         if (key.number) {
           const idx = parseInt(key.name, 10) - 1;
-          const target = sessions[idx];
+          const target = visibleSessions()[idx];
           if (target) switchToSession(target.name);
         }
         break;
@@ -952,6 +950,15 @@ function App() {
     sessions.filter((s) => s.unseen).length,
   );
 
+  // In cursor mode (split layout), hide the host 'os' session from the list.
+  // The user is already inside it — showing it creates confusion since it
+  // can't be swapped into itself.
+  const mySessionName = getLocalSessionName();
+  const visibleSessions = createMemo(() => {
+    if (!isInSplitLayout()) return sessions.slice();
+    return sessions.filter((s) => s.name !== mySessionName);
+  });
+
   const isFocused = createSelector(focusedSession);
 
   return (
@@ -962,7 +969,7 @@ function App() {
           <text flexGrow={1}>
             <span style={{ fg: P().overlay1 }}>{"  "}</span>
             <span style={{ fg: P().subtext0, attributes: BOLD }}>Sessions</span>
-            <span style={{ fg: P().overlay0 }}>{" "}{String(sessions.length)}</span>
+            <span style={{ fg: P().overlay0 }}>{" "}{String(visibleSessions().length)}</span>
             {runningCount() > 0 ? <span style={{ fg: P().yellow }}>{" "}{"⚡"}{runningCount()}</span> : ""}
             {errorCount() > 0 ? <span style={{ fg: P().red }}>{" "}{"✗"}{errorCount()}</span> : ""}
             {unseenCount() > 0 ? <span style={{ fg: P().teal }}>{" "}{"●"}{" "}{unseenCount()}</span> : ""}
@@ -975,7 +982,7 @@ function App() {
 
       {/* Session list */}
       <scrollbox flexGrow={1} flexShrink={1} paddingTop={1}>
-        <For each={sessions}>
+        <For each={visibleSessions()}>
           {(session, i) => (
             <SessionCard
               session={session}
