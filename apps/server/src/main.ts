@@ -2,6 +2,7 @@ import {
   AmpAgentWatcher,
   ClaudeCodeAgentWatcher,
   CodexAgentWatcher,
+  CopilotCliAgentWatcher,
   OpenCodeAgentWatcher,
   PluginLoader,
   SERVER_HOST,
@@ -24,7 +25,7 @@ for (const pkg of ["@opensessions/mux-tmux", "@opensessions/mux-zellij"]) {
       serverHost: SERVER_HOST,
     });
   } catch {
-    // Plugin not installed — skip
+    // Plugin not installed â€” skip
   }
 }
 
@@ -65,6 +66,7 @@ if (extraProviders.length > 0) {
 loader.registerWatcher(new AmpAgentWatcher());
 loader.registerWatcher(new ClaudeCodeAgentWatcher());
 loader.registerWatcher(new CodexAgentWatcher());
+loader.registerWatcher(new CopilotCliAgentWatcher());
 loader.registerWatcher(new OpenCodeAgentWatcher());
 
 const watchers = loader.getWatchers();

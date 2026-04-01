@@ -226,7 +226,7 @@ function App() {
   const [focusedAgentIdx, setFocusedAgentIdx] = createSignal(0);
 
   // --- Modal state ---
-  const [modal, setModal] = createSignal<"none" | "theme-picker" | "confirm-kill">("none");
+  const [modal, setModal] = createSignal<"none" | "theme-picker" | "confirm-kill" | "agent-picker">("none");
   const [killTarget, setKillTarget] = createSignal<string | null>(null);
   let themeBeforePreview: Theme | null = null;
 
@@ -451,6 +451,16 @@ function App() {
     });
   }
 
+  function createAgentSession(agentType: string) {
+    if (muxCtx.type !== "tmux") return;
+    const scriptPath = new URL("../scripts/agent-picker.sh", import.meta.url).pathname;
+    const workDir = focusedData()?.dir ?? process.env.HOME ?? "~";
+    Bun.spawn(["bash", scriptPath, agentType, workDir], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+  }
+
   onMount(() => {
     setTerminalWidth(Math.max(0, renderer.terminalWidth));
     logResizeDebug("mount", {
@@ -611,6 +621,11 @@ function App() {
       return;
     }
 
+    // --- Agent picker modal ---
+    if (currentModal === "agent-picker") {
+      return;
+    }
+
     // --- Confirm kill modal ---
     if (currentModal === "confirm-kill") {
       if (key.name === "y") {
@@ -732,6 +747,8 @@ function App() {
         break;
       }
       case "n":
+        setModal("agent-picker");
+        break;
       case "c":
         createNewSession();
         break;
@@ -764,14 +781,19 @@ function App() {
     <box flexDirection="column" flexGrow={1} backgroundColor={P().crust}>
       {/* Header */}
       <box flexDirection="column" paddingLeft={1} paddingTop={1} paddingBottom={0} flexShrink={0}>
-        <text>
-          <span style={{ fg: P().overlay1 }}>{"  "}</span>
-          <span style={{ fg: P().subtext0, attributes: BOLD }}>Sessions</span>
-          <span style={{ fg: P().overlay0 }}>{" "}{String(sessions.length)}</span>
-          {runningCount() > 0 ? <span style={{ fg: P().yellow }}>{" "}{"⚡"}{runningCount()}</span> : ""}
-          {errorCount() > 0 ? <span style={{ fg: P().red }}>{" "}{"✗"}{errorCount()}</span> : ""}
-          {unseenCount() > 0 ? <span style={{ fg: P().teal }}>{" "}{"●"}{" "}{unseenCount()}</span> : ""}
-        </text>
+        <box flexDirection="row">
+          <text flexGrow={1}>
+            <span style={{ fg: P().overlay1 }}>{"  "}</span>
+            <span style={{ fg: P().subtext0, attributes: BOLD }}>Sessions</span>
+            <span style={{ fg: P().overlay0 }}>{" "}{String(sessions.length)}</span>
+            {runningCount() > 0 ? <span style={{ fg: P().yellow }}>{" "}{"⚡"}{runningCount()}</span> : ""}
+            {errorCount() > 0 ? <span style={{ fg: P().red }}>{" "}{"✗"}{errorCount()}</span> : ""}
+            {unseenCount() > 0 ? <span style={{ fg: P().teal }}>{" "}{"●"}{" "}{unseenCount()}</span> : ""}
+          </text>
+          <text flexShrink={0} onMouseDown={() => setModal("agent-picker")}>
+            <span style={{ fg: P().green, attributes: BOLD }}>{" + "}</span>
+          </text>
+        </box>
       </box>
 
       {/* Session list */}
@@ -898,6 +920,8 @@ function App() {
             <span style={{ fg: P().overlay1 }}>{" cycle  "}</span>
             <span style={{ fg: P().overlay0 }}>{"⏎"}</span>
             <span style={{ fg: P().overlay1 }}>{" go  "}</span>
+            <span style={{ fg: P().overlay0 }}>{"n"}</span>
+            <span style={{ fg: P().overlay1 }}>{" new  "}</span>
             <span style={{ fg: P().overlay0 }}>{"→"}</span>
             <span style={{ fg: P().overlay1 }}>{" agents  "}</span>
             <span style={{ fg: P().overlay0 }}>{"d"}</span>
@@ -907,6 +931,18 @@ function App() {
           </text>
         </Show>
       </box>
+
+      {/* Agent picker overlay */}
+      <Show when={modal() === "agent-picker"}>
+        <AgentPicker
+          palette={P}
+          onSelect={(agentType) => {
+            setModal("none");
+            createAgentSession(agentType);
+          }}
+          onClose={() => setModal("none")}
+        />
+      </Show>
 
       {/* Theme picker overlay */}
       <Show when={modal() === "theme-picker"}>
@@ -963,6 +999,114 @@ function App() {
           </box>
         </box>
       </Show>
+    </box>
+  );
+}
+
+// --- Agent Picker ---
+
+interface AgentOption {
+  id: string;
+  label: string;
+  icon: string;
+  description: string;
+}
+
+const AGENT_OPTIONS: AgentOption[] = [
+  { id: "copilot-cli", label: "Copilot CLI", icon: "🤖", description: "GitHub Copilot agent" },
+  { id: "claude-code", label: "Claude Code", icon: "🧠", description: "Anthropic Claude agent" },
+];
+
+interface AgentPickerProps {
+  palette: Accessor<Theme["palette"]>;
+  onSelect: (agentType: string) => void;
+  onClose: () => void;
+}
+
+function AgentPicker(props: AgentPickerProps) {
+  const [selected, setSelected] = createSignal(0);
+
+  useKeyboard((key) => {
+    switch (key.name) {
+      case "up":
+      case "k":
+        setSelected((i) => Math.max(0, i - 1));
+        break;
+      case "down":
+      case "j":
+        setSelected((i) => Math.min(AGENT_OPTIONS.length - 1, i + 1));
+        break;
+      case "return": {
+        const opt = AGENT_OPTIONS[selected()];
+        if (opt) props.onSelect(opt.id);
+        break;
+      }
+      case "escape":
+        props.onClose();
+        break;
+      default: {
+        // Number keys 1-9
+        const num = parseInt(key.name, 10);
+        if (num >= 1 && num <= AGENT_OPTIONS.length) {
+          const opt = AGENT_OPTIONS[num - 1];
+          if (opt) props.onSelect(opt.id);
+        }
+        break;
+      }
+    }
+  });
+
+  return (
+    <box
+      position="absolute"
+      top={0} left={0} right={0} bottom={0}
+      justifyContent="center"
+      alignItems="center"
+      backgroundColor="transparent"
+    >
+      <box
+        border
+        borderStyle="rounded"
+        borderColor={props.palette().green}
+        backgroundColor={props.palette().mantle}
+        padding={1}
+        paddingX={2}
+        flexDirection="column"
+        width={34}
+      >
+        <text>
+          <span style={{ fg: props.palette().green, attributes: BOLD }}>New Agent Session</span>
+        </text>
+        <box height={1}><text style={{ fg: props.palette().surface2 }}>{"─".repeat(200)}</text></box>
+        <For each={AGENT_OPTIONS}>
+          {(option, i) => {
+            const isSel = () => i() === selected();
+            return (
+              <box
+                paddingLeft={1}
+                paddingRight={1}
+                backgroundColor={isSel() ? props.palette().surface0 : undefined}
+                onMouseDown={() => props.onSelect(option.id)}
+              >
+                <text>
+                  <span style={{ fg: isSel() ? props.palette().text : props.palette().subtext0 }}>
+                    {isSel() ? "▸ " : "  "}{option.icon} {option.label}
+                  </span>
+                  <span style={{ fg: props.palette().overlay0, attributes: DIM }}>
+                    {" — "}{option.description}
+                  </span>
+                </text>
+              </box>
+            );
+          }}
+        </For>
+        <box height={1}><text style={{ fg: props.palette().surface2 }}>{"─".repeat(200)}</text></box>
+        <text style={{ fg: props.palette().overlay0 }}>
+          <span style={{ attributes: DIM }}>↑↓</span>{" browse  "}
+          <span style={{ attributes: DIM }}>⏎</span>{" select  "}
+          <span style={{ attributes: DIM }}>esc</span>{" close"}
+        </text>
+      </box>
     </box>
   );
 }

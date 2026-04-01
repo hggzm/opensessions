@@ -25,6 +25,7 @@ export { AmpAgentWatcher } from "./agents/watchers/amp";
 export { ClaudeCodeAgentWatcher } from "./agents/watchers/claude-code";
 export { CodexAgentWatcher } from "./agents/watchers/codex";
 export { OpenCodeAgentWatcher } from "./agents/watchers/opencode";
+export { CopilotCliAgentWatcher } from "./agents/watchers/copilot-cli";
 export { MuxRegistry } from "./mux/registry";
 export { detectMux } from "./mux/detect";
 export { PluginLoader } from "./plugins/loader";
