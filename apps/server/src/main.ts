@@ -4,6 +4,7 @@ import {
   CodexAgentWatcher,
   CopilotCliAgentWatcher,
   OpenCodeAgentWatcher,
+  RemoteDiagAgentWatcher,
   PluginLoader,
   SERVER_HOST,
   SERVER_PORT,
@@ -25,7 +26,7 @@ for (const pkg of ["@opensessions/mux-tmux", "@opensessions/mux-zellij"]) {
       serverHost: SERVER_HOST,
     });
   } catch {
-    // Plugin not installed â€” skip
+    // Plugin not installed — skip
   }
 }
 
@@ -68,6 +69,7 @@ loader.registerWatcher(new ClaudeCodeAgentWatcher());
 loader.registerWatcher(new CodexAgentWatcher());
 loader.registerWatcher(new CopilotCliAgentWatcher());
 loader.registerWatcher(new OpenCodeAgentWatcher());
+loader.registerWatcher(new RemoteDiagAgentWatcher());
 
 const watchers = loader.getWatchers();
 if (watchers.length > 0) {
